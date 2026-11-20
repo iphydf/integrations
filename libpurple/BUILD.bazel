@@ -1,0 +1,131 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+
+cc_library(
+    name = "toxprpl_core",
+    srcs = [
+        "src/toxprpl_bootstrap.c",
+        "src/toxprpl_hex.c",
+        "src/toxprpl_savedata.c",
+    ],
+    hdrs = [
+        "src/toxprpl_bootstrap.h",
+        "src/toxprpl_hex.h",
+        "src/toxprpl_savedata.h",
+    ],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+    ],
+    includes = ["src"],
+    visibility = ["//integrations/libpurple:__subpackages__"],
+    deps = [
+        "//c-toxcore",
+        "@glib",
+    ],
+)
+
+cc_library(
+    name = "toxprpl_lib",
+    srcs = [
+        "src/toxprpl.c",
+        "src/toxprpl_chat.c",
+        "src/toxprpl_friends.c",
+        "src/toxprpl_ft.c",
+    ],
+    hdrs = [
+        "src/toxprpl.h",
+    ],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Wno-unused-parameter",
+        # libpurple headers trigger pedantic/cast warnings under strict clang flags.
+        "-Wno-cast-qual",
+        "-Wno-padded",
+        "-Wno-missing-field-initializers",
+    ],
+    includes = ["src"],
+    alwayslink = True,
+    deps = [
+        ":toxprpl_core",
+        "//c-toxcore",
+        "@glib",
+        "@libpurple",
+    ],
+)
+
+cc_binary(
+    name = "libtoxprpl.so",
+    linkshared = True,
+    visibility = ["//visibility:public"],
+    deps = [":toxprpl_lib"],
+)
+
+alias(
+    name = "libtoxprpl",
+    actual = ":libtoxprpl.so",
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["pixmaps/tox.svg"])
+
+filegroup(
+    name = "pixmaps",
+    srcs = [
+        "pixmaps/16/tox.png",
+        "pixmaps/22/tox.png",
+        "pixmaps/48/tox.png",
+        "pixmaps/tox.svg",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "toxprpl_test",
+    size = "medium",
+    srcs = [
+        "test/toxprpl_check.h",
+        "test/toxprpl_test.c",
+    ],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Wno-unused-parameter",
+        "-Wno-missing-field-initializers",
+    ],
+    deps = [
+        ":toxprpl_core",
+        ":toxprpl_lib",
+        "//c-toxcore",
+        "@glib",
+        "@libpurple",
+    ],
+)
+
+cc_test(
+    name = "toxprpl_plugin_test",
+    size = "small",
+    srcs = [
+        "test/toxprpl_check.h",
+        "test/toxprpl_plugin_test.c",
+    ],
+    args = ["$(location :libtoxprpl.so)"],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Wno-unused-parameter",
+        "-Wno-missing-field-initializers",
+    ],
+    data = [
+        ":libtoxprpl.so",
+        ":pixmaps",
+    ],
+    deps = [
+        "@glib",
+        "@libpurple",
+    ],
+)

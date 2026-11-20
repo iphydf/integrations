@@ -1,0 +1,128 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+
+cc_library(
+    name = "toxirssi_core",
+    srcs = [
+        "src/toxirssi_bootstrap.c",
+        "src/toxirssi_hex.c",
+        "src/toxirssi_names.c",
+        "src/toxirssi_savedata.c",
+    ],
+    hdrs = [
+        "src/toxirssi_bootstrap.h",
+        "src/toxirssi_hex.h",
+        "src/toxirssi_names.h",
+        "src/toxirssi_savedata.h",
+    ],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+    ],
+    includes = ["src"],
+    visibility = ["//integrations/irssi:__subpackages__"],
+    deps = [
+        "//c-toxcore",
+        "@glib//:glib-2.0",
+    ],
+)
+
+cc_library(
+    name = "toxirssi_lib",
+    srcs = [
+        "src/toxirssi.c",
+        "src/toxirssi_commands.c",
+        "src/toxirssi_formats.c",
+        "src/toxirssi_friends.c",
+        "src/toxirssi_ft.c",
+        "src/toxirssi_groups.c",
+    ],
+    hdrs = [
+        "src/toxirssi.h",
+        "src/toxirssi_formats.h",
+    ],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Wno-unused-parameter",
+        # Irssi headers and SIGNAL_FUNC callbacks cast away const or omit trailing fields.
+        "-Wno-cast-qual",
+        "-Wno-padded",
+        "-Wno-missing-field-initializers",
+    ],
+    includes = ["src"],
+    deps = [
+        ":toxirssi_core",
+        "//c-toxcore",
+        "@glib//:glib-2.0",
+        "@irssi",
+    ],
+    alwayslink = True,
+)
+
+cc_binary(
+    name = "libtox.so",
+    linkshared = True,
+    visibility = ["//visibility:public"],
+    deps = [":toxirssi_lib"],
+)
+
+alias(
+    name = "libtox",
+    actual = ":libtox.so",
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "toxirssi_test",
+    size = "medium",
+    srcs = [
+        "test/irssi_stub.c",
+        "test/irssi_stub.h",
+        "test/toxirssi_check.h",
+        "test/toxirssi_test.c",
+    ],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Wno-unused-parameter",
+        "-Wno-cast-qual",
+        "-Wno-missing-field-initializers",
+    ],
+    deps = [
+        ":toxirssi_core",
+        ":toxirssi_lib",
+        "//c-toxcore",
+        "@glib//:glib-2.0",
+        "@irssi",
+    ],
+)
+
+cc_test(
+    name = "toxirssi_plugin_test",
+    size = "medium",
+    srcs = [
+        "test/toxirssi_check.h",
+        "test/toxirssi_plugin_test.c",
+    ],
+    args = [
+        "$(rootpath @irssi//:bin/irssi)",
+        "$(rootpath :libtox.so)",
+    ],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+    ],
+    data = [
+        ":libtox.so",
+        "@irssi//:bin/irssi",
+    ],
+    # Loads libtox.so into the prebuilt irssi binary, which has no ASan/UBSan runtime.
+    tags = ["no-san"],
+    deps = [
+        "@glib//:glib-2.0",
+    ],
+)
