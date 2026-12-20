@@ -219,6 +219,9 @@ void toxprpl_sync_friends_on_login(Toxprpl_Context *ctx)
         ensure_buddy(ctx, pk_hex, name);
         g_free(name);
         update_buddy_presence(ctx, list[i]);
+        if (tox_friend_get_connection_status(ctx->tox, list[i], NULL) != TOX_CONNECTION_NONE) {
+            toxprpl_av_on_friend_connection(ctx, list[i], true);
+        }
     }
     g_free(list);
 }
@@ -347,10 +350,14 @@ static void on_friend_connection_status(
     }
     if (status == TOX_CONNECTION_NONE) {
         toxprpl_on_friend_offline(ctx, friend_number);
+        toxprpl_av_on_friend_connection(ctx, friend_number, false);
     } else {
         toxprpl_on_friend_online(ctx, friend_number);
     }
     update_buddy_presence(ctx, friend_number);
+    if (status != TOX_CONNECTION_NONE) {
+        toxprpl_av_on_friend_connection(ctx, friend_number, true);
+    }
     toxprpl_schedule_save(ctx);
 }
 
@@ -456,7 +463,10 @@ void toxprpl_remove_buddy(PurpleConnection *gc, PurpleBuddy *buddy, PurpleGroup 
     const Tox_Friend_Number num = toxprpl_find_friend(ctx, purple_buddy_get_name(buddy));
     if (num != UINT32_MAX) {
         toxprpl_cancel_friend_xfers(ctx, num);
+        toxprpl_av_cancel_friend(ctx, num);
         tox_friend_delete(ctx->tox, num, NULL);
+        /* Drop any deferred cancel if the hangup failed before we deleted the friend. */
+        toxprpl_av_cancel_friend(ctx, num);
         toxprpl_schedule_save(ctx);
     }
 }

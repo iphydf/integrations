@@ -29,8 +29,11 @@ cc_library(
     name = "toxprpl_lib",
     srcs = [
         "src/toxprpl.c",
+        "src/toxprpl_av.c",
         "src/toxprpl_chat.c",
         "src/toxprpl_friends.c",
+        "src/toxprpl_fs.c",
+        "src/toxprpl_fs.h",
         "src/toxprpl_ft.c",
     ],
     hdrs = [
@@ -46,14 +49,17 @@ cc_library(
         "-Wno-padded",
         "-Wno-missing-field-initializers",
     ],
+    defines = ["TOXPRPL_ENABLE_AV"],
     includes = ["src"],
-    alwayslink = True,
     deps = [
         ":toxprpl_core",
         "//c-toxcore",
+        "@farstream",
         "@glib",
+        "@gstreamer",
         "@libpurple",
     ],
+    alwayslink = True,
 )
 
 cc_binary(
@@ -126,6 +132,39 @@ cc_test(
     ],
     deps = [
         "@glib",
+        "@libpurple",
+    ],
+)
+
+cc_test(
+    name = "toxprpl_av_test",
+    size = "medium",
+    srcs = [
+        "test/toxprpl_av_test.c",
+        "test/toxprpl_check.h",
+    ],
+    args = ["$(location @gstreamer//:lib/gstreamer-1.0/libgstcoreelements.so)"],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Wno-unused-parameter",
+        "-Wno-missing-field-initializers",
+    ],
+    data = [
+        "@gstreamer//:lib/gstreamer-1.0/libgstcoreelements.so",
+        "@gstreamer//:test_plugins",
+    ],
+    env = {
+        "GST_PLUGIN_SYSTEM_PATH_1_0": "",
+        "GST_REGISTRY_FORK": "no",
+    },
+    deps = [
+        ":toxprpl_core",
+        ":toxprpl_lib",
+        "//c-toxcore",
+        "@glib",
+        "@gstreamer",
         "@libpurple",
     ],
 )

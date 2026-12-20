@@ -340,10 +340,8 @@ static void kill_tox_if_idle(TOX_SERVER_REC *server)
     if (server->iterating) {
         return;
     }
-    if (server->tox != NULL) {
-        tox_kill(server->tox);
-        server->tox = NULL;
-    }
+    tox_kill(server->tox);
+    server->tox = NULL;
     if (server->pass_key != NULL) {
         tox_pass_key_free(server->pass_key);
         server->pass_key = NULL;

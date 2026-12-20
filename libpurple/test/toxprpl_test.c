@@ -412,6 +412,13 @@ static void test_protocol_info(void)
     CHECK(prpl->chat_leave != NULL);
     CHECK(prpl->send_file != NULL);
     CHECK(prpl->new_xfer != NULL);
+#ifdef TOXPRPL_ENABLE_AV
+    CHECK(prpl->initiate_media != NULL);
+    CHECK(prpl->get_media_caps != NULL);
+#else
+    CHECK(prpl->initiate_media == NULL);
+    CHECK(prpl->get_media_caps == NULL);
+#endif
 
     CHECK(strcmp(toxprpl_status_id_from_tox(TOX_USER_STATUS_NONE), TOXPRPL_STATUS_ONLINE) == 0);
     CHECK(strcmp(toxprpl_status_id_from_tox(TOX_USER_STATUS_AWAY), TOXPRPL_STATUS_AWAY) == 0);

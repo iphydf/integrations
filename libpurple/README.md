@@ -15,13 +15,20 @@ and Spectrum 2).
   Use `/leave` to leave a group permanently.
 - File transfers using local files. We don't support hosts that handle I/O with
   `ui_read` or `ui_write`.
+- One-to-one audio and video calls using ToxAV in hosts with libpurple voice and
+  video support (e.g. Pidgin). We don't support adding video to an ongoing audio
+  call or group calls.
 - Account actions to show your Tox ID and change your nospam.
 
 ## Building
 
 ### CMake
 
-You need the development packages for c-toxcore, libpurple, and glib-2.0.
+You need the development packages for c-toxcore, libpurple, and glib-2.0. For
+audio and video calls, you also need gstreamer-1.0, gst-plugins-base (app,
+audio, and video), and farstream-0.2 (0.2.7 or newer), plus the base and good
+GStreamer plugins at runtime. Pass `-DENABLE_AV=OFF` to build without call
+support, e.g. for headless hosts.
 
 ```sh
 cmake -B build

@@ -30,10 +30,13 @@
 #define TOXPRPL_OPT_BOOTSTRAP_KEY "bootstrap_key"
 #define TOXPRPL_OPT_DEFAULT_GROUP "Friends"
 
+typedef struct Toxprpl_Av Toxprpl_Av;
+
 typedef struct Toxprpl_Context {
     PurpleAccount *account;
     PurpleConnection *gc;
     Tox *tox;
+    Toxprpl_Av *av;
     Tox_Pass_Key *pass_key;
     char *savedata_path;
     guint iterate_timer;
@@ -144,6 +147,25 @@ void toxprpl_on_friend_online(Toxprpl_Context *ctx, Tox_Friend_Number friend_num
 void toxprpl_cancel_friend_xfers(Toxprpl_Context *ctx, Tox_Friend_Number friend_number);
 void toxprpl_cancel_all_xfers(Toxprpl_Context *ctx);
 bool toxprpl_xfer_seek(FILE *fp, uint64_t position);
+
+/* Audio and video calls (toxprpl_av.c) */
+void toxprpl_av_plugin_load(PurplePlugin *plugin);
+void toxprpl_av_plugin_unload(void);
+void toxprpl_av_init(Toxprpl_Context *ctx);
+void toxprpl_av_close(Toxprpl_Context *ctx);
+bool toxprpl_av_has_active_call(const Toxprpl_Context *ctx);
+void toxprpl_av_on_friend_connection(
+    Toxprpl_Context *ctx, Tox_Friend_Number friend_number, bool online);
+void toxprpl_av_cancel_friend(Toxprpl_Context *ctx, Tox_Friend_Number friend_number);
+PurpleMediaCaps toxprpl_get_media_caps(PurpleAccount *account, const char *who);
+gboolean toxprpl_initiate_media(
+    PurpleAccount *account, const char *who, PurpleMediaSessionType type);
+#ifdef TOXPRPL_ENABLE_AV
+bool toxprpl_av_copy_plane(
+    uint8_t *dst, size_t dst_stride,
+    const uint8_t *src, int32_t src_stride,
+    size_t width, size_t height);
+#endif
 
 /* Test hooks for inspecting the protocol descriptor and group callbacks directly. */
 PurplePluginProtocolInfo *toxprpl_get_protocol_info(void);

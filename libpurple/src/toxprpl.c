@@ -323,8 +323,11 @@ static gboolean toxprpl_iterate_cb(gpointer data)
     ctx->iterate_timer = 0;
     tox_iterate(ctx->tox, ctx);
     if (!ctx->closing && ctx->tox != NULL) {
-        const guint interval = (guint)tox_iteration_interval(ctx->tox);
-        ctx->iterate_timer = purple_timeout_add(interval > 0 ? interval : 20, toxprpl_iterate_cb, ctx);
+        guint interval = (guint)tox_iteration_interval(ctx->tox);
+        if (interval == 0 || (toxprpl_av_has_active_call(ctx) && interval > 20)) {
+            interval = 20;
+        }
+        ctx->iterate_timer = purple_timeout_add(interval, toxprpl_iterate_cb, ctx);
     }
     return FALSE;
 }
@@ -555,6 +558,7 @@ static void toxprpl_login(PurpleAccount *account)
     toxprpl_register_friend_callbacks(ctx->tox);
     toxprpl_register_group_callbacks(ctx->tox);
     toxprpl_register_file_callbacks(ctx->tox);
+    toxprpl_av_init(ctx);
 
     toxprpl_apply_status(ctx, purple_account_get_active_status(account), false);
     if (load_status == TOXPRPL_LOAD_NOT_FOUND || newly_encrypted) {
@@ -596,12 +600,12 @@ static void toxprpl_close(PurpleConnection *gc)
     purple_notify_close_with_handle(gc);
     purple_account_request_close_with_account(ctx->account);
     toxprpl_cancel_all_xfers(ctx);
+    /* ToxAV must be closed before tox_kill. */
+    toxprpl_av_close(ctx);
 
-    if (ctx->tox != NULL) {
-        toxprpl_save(ctx);
-        tox_kill(ctx->tox);
-        ctx->tox = NULL;
-    }
+    toxprpl_save(ctx);
+    tox_kill(ctx->tox);
+    ctx->tox = NULL;
     tox_pass_key_free(ctx->pass_key);
     ctx->pass_key = NULL;
 
@@ -770,6 +774,10 @@ static PurplePluginProtocolInfo prpl_info = {
     .new_xfer = toxprpl_new_xfer,
     .struct_size = sizeof(PurplePluginProtocolInfo),
     .set_public_alias = toxprpl_set_public_alias,
+#ifdef TOXPRPL_ENABLE_AV
+    .initiate_media = toxprpl_initiate_media,
+    .get_media_caps = toxprpl_get_media_caps,
+#endif
     .add_buddy_with_invite = toxprpl_add_buddy_with_invite,
 };
 
@@ -780,7 +788,7 @@ PurplePluginProtocolInfo *toxprpl_get_protocol_info(void)
 
 static gboolean toxprpl_load(PurplePlugin *plugin)
 {
-    (void)plugin;
+    toxprpl_av_plugin_load(plugin);
     toxprpl_register_chat_commands();
     return TRUE;
 }
@@ -789,6 +797,7 @@ static gboolean toxprpl_unload(PurplePlugin *plugin)
 {
     (void)plugin;
     toxprpl_unregister_chat_commands();
+    toxprpl_av_plugin_unload();
     return TRUE;
 }
 
