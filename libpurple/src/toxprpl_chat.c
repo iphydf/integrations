@@ -541,6 +541,8 @@ void toxprpl_on_group_peer_exit(
     const uint8_t *part_message, size_t part_message_length, void *user_data)
 {
     (void)tox;
+    (void)name;
+    (void)name_length;
     Toxprpl_Context *ctx = (Toxprpl_Context *)user_data;
     if (ctx == NULL || ctx->gc == NULL) {
         return;
@@ -551,29 +553,25 @@ void toxprpl_on_group_peer_exit(
     Toxprpl_Peer *peer = peers != NULL
         ? (Toxprpl_Peer *)g_hash_table_lookup(peers, GUINT_TO_POINTER(peer_id))
         : NULL;
-    char *fallback = (peer == NULL && name != NULL && name_length > 0)
-        ? toxprpl_utf8_sanitize(name, name_length)
-        : NULL;
-    const char *who = peer != NULL ? peer->display_name : fallback;
+    /* Remove only peers we track. Another peer can have this name. */
+    if (peer == NULL) {
+        return;
+    }
+    const char *who = peer->display_name;
 
     if (conv != NULL && who != NULL) {
         char *reason = NULL;
         if (part_message != NULL && part_message_length > 0) {
             reason = toxprpl_utf8_sanitize(part_message, part_message_length);
         } else if (exit_type == TOX_GROUP_EXIT_TYPE_KICK) {
-            reason = (peer != NULL && peer->kick_reason != NULL)
-                ? g_strdup(peer->kick_reason)
-                : g_strdup("Kicked");
+            reason = peer->kick_reason != NULL ? g_strdup(peer->kick_reason) : g_strdup("Kicked");
         }
         purple_conv_chat_remove_user(PURPLE_CONV_CHAT(conv), who, reason);
         g_free(reason);
     }
-    if (peers != NULL) {
-        g_hash_table_remove(peers, GUINT_TO_POINTER(peer_id));
-    }
-    g_free(fallback);
+    g_hash_table_remove(peers, GUINT_TO_POINTER(peer_id));
 
-    if (conv != NULL && peers != NULL) {
+    if (conv != NULL) {
         reconcile_group_conv(conv, peers);
     }
 }
@@ -922,13 +920,24 @@ void toxprpl_join_chat(PurpleConnection *gc, GHashTable *components)
                 g_free(nick);
                 return;
             }
+            /* Accepting an invite to a group we're in gives back that group. */
+            const uint32_t count = tox_group_get_group_list_size(ctx->tox);
+            Tox_Group_Number *before = g_new(Tox_Group_Number, count > 0 ? count : 1);
+            tox_group_get_group_list(ctx->tox, before);
             Tox_Err_Group_Invite_Accept err = TOX_ERR_GROUP_INVITE_ACCEPT_OK;
             const Tox_Group_Number gnum = tox_group_invite_accept(
                 ctx->tox, fnum, data, data_len,
                 (const uint8_t *)nick, strlen(nick),
                 pass_len > 0 ? (const uint8_t *)password : NULL, pass_len, &err);
+            bool known = false;
+            for (uint32_t i = 0; i < count; ++i) {
+                known = known || before[i] == gnum;
+            }
+            g_free(before);
             if (err == TOX_ERR_GROUP_INVITE_ACCEPT_OK) {
-                g_hash_table_add(ctx->new_joins, GUINT_TO_POINTER(gnum));
+                if (!known) {
+                    g_hash_table_add(ctx->new_joins, GUINT_TO_POINTER(gnum));
+                }
                 PurpleConversation *conv = ensure_chat_conv(ctx, gnum);
                 register_self_in_group(ctx, conv, gnum);
                 toxprpl_schedule_save(ctx);

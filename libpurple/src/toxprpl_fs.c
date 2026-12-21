@@ -792,6 +792,14 @@ static void toxprpl_fs_session_dispose(GObject *object)
     session_set_send_enabled(self, false);
     session_set_endpoint(self, NULL);
 
+    /* Stop the send bin before its sink pad. When the queue in the bin is full,
+     * the thread pushing into it waits there and holds the stream lock of the pad.
+     * Stopping the bin wakes that thread. */
+    if (self->send_bin != NULL) {
+        /* Setting NULL stops the appsink streaming thread before finalize runs. */
+        gst_element_set_locked_state(self->send_bin, TRUE);
+        gst_element_set_state(self->send_bin, GST_STATE_NULL);
+    }
     if (self->sink_pad != NULL) {
         gst_pad_set_active(self->sink_pad, FALSE);
         if (self->conference != NULL
@@ -801,9 +809,6 @@ static void toxprpl_fs_session_dispose(GObject *object)
         gst_clear_object(&self->sink_pad);
     }
     if (self->send_bin != NULL) {
-        /* Setting NULL stops the appsink streaming thread before finalize runs. */
-        gst_element_set_locked_state(self->send_bin, TRUE);
-        gst_element_set_state(self->send_bin, GST_STATE_NULL);
         if (self->conference != NULL
             && GST_ELEMENT_PARENT(self->send_bin) == GST_ELEMENT(self->conference)) {
             gst_bin_remove(GST_BIN(self->conference), self->send_bin);

@@ -695,7 +695,65 @@ static PurpleConversationUiOps test_conv_ops = {
     .write_conv = test_write_conv,
 };
 
+static int g_auth_prompts = 0;
+
+static void *test_request_authorize(
+    PurpleAccount *account, const char *remote_user, const char *id, const char *alias,
+    const char *message, gboolean on_list, PurpleAccountRequestAuthorizationCb authorize_cb,
+    PurpleAccountRequestAuthorizationCb deny_cb, void *user_data)
+{
+    (void)account;
+    (void)remote_user;
+    (void)id;
+    (void)alias;
+    (void)message;
+    (void)on_list;
+    (void)authorize_cb;
+    (void)deny_cb;
+    (void)user_data;
+    ++g_auth_prompts;
+    return &g_auth_prompts;
+}
+
+static void test_close_account_request(void *ui_handle)
+{
+    (void)ui_handle;
+}
+
+static PurpleAccountUiOps test_account_ops = {
+    .request_authorize = test_request_authorize,
+    .close_account_request = test_close_account_request,
+};
+
 static PurpleCoreUiOps test_core_ops = {0};
+
+#define TEST_INVITES 2
+static uint8_t *g_invites[TEST_INVITES] = {NULL};
+static size_t g_invite_lengths[TEST_INVITES] = {0};
+static size_t g_invite_count = 0;
+
+static bool test_group_listed(const Tox *tox, Tox_Group_Number group_number)
+{
+    const uint32_t count = tox_group_get_group_list_size(tox);
+    Tox_Group_Number *list = g_new(Tox_Group_Number, count > 0 ? count : 1);
+    tox_group_get_group_list(tox, list);
+    bool listed = false;
+    for (uint32_t i = 0; i < count; ++i) {
+        listed = listed || list[i] == group_number;
+    }
+    g_free(list);
+    return listed;
+}
+
+static void test_on_group_invite(
+    Tox *tox, Tox_Friend_Number friend_number, const uint8_t *invite_data, size_t invite_data_length,
+    const uint8_t *group_name, size_t group_name_length, void *user_data)
+{
+    CHECK(g_invite_count < TEST_INVITES);
+    g_invites[g_invite_count] = (uint8_t *)g_memdup2(invite_data, invite_data_length);
+    g_invite_lengths[g_invite_count] = invite_data_length;
+    ++g_invite_count;
+}
 
 extern gboolean purple_init_plugin(PurplePlugin *plugin);
 
@@ -1149,6 +1207,46 @@ static void test_file_transfer_decline_and_remote_cancel(void)
     purple_xfer_unref(incoming);
     purple_xfers_set_ui_ops(NULL);
 
+    /* Case 6f: a sender can end a file early with a short chunk. The file isn't
+     * complete then. */
+    bob_state.payload = bulk;
+    bob_state.payload_len = bulk_len;
+    bob_state.stop_after = 16384;
+    const Tox_File_Number fnum6f = tox_file_send(
+        bob, 0, TOX_FILE_KIND_DATA, bulk_len, NULL, (const uint8_t *)"short.bin", 9, &serr);
+    CHECK(serr == TOX_ERR_FILE_SEND_OK);
+    for (int i = 0; i < 400 && g_hash_table_size(ctx.xfers) == 0; ++i) {
+        tox_iterate(alice, &ctx);
+        tox_iterate(bob, &bob_state);
+        g_usleep(5000);
+    }
+    CHECK(g_hash_table_size(ctx.all_xfers) == 1);
+    keys = g_hash_table_get_keys(ctx.all_xfers);
+    incoming = (PurpleXfer *)keys->data;
+    g_list_free(keys);
+    purple_xfer_ref(incoming);
+    char *short_path = g_build_filename(tmpdir, "short.bin", NULL);
+    purple_xfer_request_accepted(incoming, short_path);
+    Toxprpl_Xfer_Data *xd_short = (Toxprpl_Xfer_Data *)incoming->data;
+    CHECK(xd_short != NULL);
+    for (int i = 0; i < 400 && xd_short->received_offset < 16384; ++i) {
+        tox_iterate(alice, &ctx);
+        tox_iterate(bob, &bob_state);
+        g_usleep(5000);
+    }
+    CHECK(xd_short->received_offset >= 16384 && xd_short->received_offset < bulk_len);
+    toxprpl_on_file_recv_chunk(
+        alice, xd_short->friend_number, xd_short->file_number,
+        xd_short->received_offset, NULL, 0, &ctx);
+    CHECK(!purple_xfer_is_completed(incoming));
+    CHECK(purple_xfer_get_status(incoming) == PURPLE_XFER_STATUS_CANCEL_REMOTE);
+    CHECK(g_hash_table_size(ctx.all_xfers) == 0);
+    purple_xfer_unref(incoming);
+    CHECK(tox_file_control(bob, 0, fnum6f, TOX_FILE_CONTROL_CANCEL, NULL));
+    bob_state.stop_after = 0;
+    g_unlink(short_path);
+    g_free(short_path);
+
     /* Case 7: if a deleted friend slot is reused by another key, resume must refuse. */
     PurpleXfer *stale = toxprpl_new_xfer_for_ctx(&ctx, bob_pk_hex);
     CHECK(stale != NULL);
@@ -1227,6 +1325,15 @@ static void test_file_transfer_decline_and_remote_cancel(void)
     CHECK(g_conv_write_count == 1);
     CHECK(strstr(g_last_conv_msg, "Kicked by Mod") != NULL);
     CHECK(!purple_conv_chat_find_user(PURPLE_CONV_CHAT(kick_conv), "Victim"));
+
+    /* An exit from a peer we don't know doesn't remove a peer with that name. */
+    const Tox_Group_Peer_Number named_id = 102;
+    toxprpl_on_group_peer_join(alice, gnum, named_id, &ctx);
+    toxprpl_on_group_peer_name(alice, gnum, named_id, (const uint8_t *)"Named", 5, &ctx);
+    CHECK(purple_conv_chat_find_user(PURPLE_CONV_CHAT(kick_conv), "Named"));
+    toxprpl_on_group_peer_exit(
+        alice, gnum, 103, TOX_GROUP_EXIT_TYPE_QUIT, (const uint8_t *)"Named", 5, NULL, 0, &ctx);
+    CHECK(purple_conv_chat_find_user(PURPLE_CONV_CHAT(kick_conv), "Named"));
 
     /* Peer ID 0 means an offline topic setter: keep author NULL and add no peer. */
     toxprpl_on_group_topic(alice, gnum, mod_id, (const uint8_t *)"by mod", 6, &ctx);
@@ -1324,6 +1431,70 @@ static void test_file_transfer_decline_and_remote_cancel(void)
     toxprpl_on_group_join_fail(alice, new_gnum, TOX_GROUP_JOIN_FAIL_PEER_LIMIT, &ctx);
     CHECK(!tox_group_get_chat_id(alice, new_gnum, got_id, NULL));
 
+    /* Case 11b: accepting another invite to a group we're in gives back that
+     * group. That group isn't new, so we keep it when reconnecting fails. */
+    tox_callback_file_recv(bob, NULL);
+    tox_callback_file_recv_chunk(bob, NULL);
+    const Tox_Friend_Number bob_again = tox_friend_add_norequest(alice, bob_pk, NULL);
+    CHECK(bob_again != UINT32_MAX);
+    for (int i = 0; i < 2000
+         && (tox_friend_get_connection_status(bob, 0, NULL) == TOX_CONNECTION_NONE
+             || tox_friend_get_connection_status(alice, bob_again, NULL) == TOX_CONNECTION_NONE); ++i) {
+        tox_iterate(alice, &ctx);
+        tox_iterate(bob, &bob_state);
+        g_usleep(5000);
+    }
+    CHECK(tox_friend_get_connection_status(bob, 0, NULL) != TOX_CONNECTION_NONE);
+    CHECK(tox_friend_get_connection_status(alice, bob_again, NULL) != TOX_CONNECTION_NONE);
+    tox_callback_group_invite(alice, test_on_group_invite);
+    const Tox_Group_Number bob_invited = tox_group_new(
+        bob, TOX_GROUP_PRIVACY_STATE_PRIVATE, (const uint8_t *)"invited", 7, (const uint8_t *)"Bob", 3, NULL);
+    uint8_t invited_id[TOX_GROUP_CHAT_ID_SIZE];
+    CHECK(tox_group_get_chat_id(bob, bob_invited, invited_id, NULL));
+    /* Both invites come before we accept either, as in two open invite prompts.
+     * Toxcore drops invites to groups we're in. */
+    for (size_t i = 0; i < TEST_INVITES; ++i) {
+        CHECK(tox_group_invite_friend(bob, bob_invited, 0, NULL));
+    }
+    for (int i = 0; i < 400 && g_invite_count < TEST_INVITES; ++i) {
+        tox_iterate(alice, &ctx);
+        tox_iterate(bob, &bob_state);
+        g_usleep(5000);
+    }
+    CHECK(g_invite_count == TEST_INVITES);
+    GHashTable *invite_comp = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    g_hash_table_insert(invite_comp, g_strdup("invite_friend"), g_strdup(bob_pk_hex));
+    Tox_Group_Number invited_gnum = UINT32_MAX;
+    for (size_t round = 0; round < TEST_INVITES; ++round) {
+        char *invite_hex = (char *)g_malloc(g_invite_lengths[round] * 2 + 1);
+        toxprpl_bytes_to_hex(g_invites[round], g_invite_lengths[round], invite_hex);
+        g_hash_table_insert(invite_comp, g_strdup("invite_data"), invite_hex);
+        toxprpl_join_chat(&fake_gc, invite_comp);
+        if (round == 0) {
+            invited_gnum = tox_group_by_id(alice, invited_id, NULL);
+            CHECK(invited_gnum != UINT32_MAX);
+            CHECK(g_hash_table_contains(ctx.new_joins, GUINT_TO_POINTER(invited_gnum)));
+            /* Wait until we join. Before that, toxcore leaves the group out of the list. */
+            for (int i = 0; i < 2000 && !test_group_listed(alice, invited_gnum); ++i) {
+                tox_iterate(alice, &ctx);
+                tox_iterate(bob, &bob_state);
+                g_usleep(5000);
+            }
+            CHECK(test_group_listed(alice, invited_gnum));
+            /* As when we join: the group isn't new any more. */
+            g_hash_table_remove(ctx.new_joins, GUINT_TO_POINTER(invited_gnum));
+        } else {
+            CHECK(tox_group_by_id(alice, invited_id, NULL) == invited_gnum);
+            CHECK(!g_hash_table_contains(ctx.new_joins, GUINT_TO_POINTER(invited_gnum)));
+        }
+        g_free(g_invites[round]);
+        g_invites[round] = NULL;
+    }
+    g_hash_table_destroy(invite_comp);
+    toxprpl_on_group_join_fail(alice, invited_gnum, TOX_GROUP_JOIN_FAIL_PEER_LIMIT, &ctx);
+    CHECK(tox_group_get_chat_id(alice, invited_gnum, got_id, NULL));
+    tox_callback_group_invite(alice, NULL);
+
     /* Case 12: a proxy from the environment is a proxy. Tox doesn't use UDP then. */
     g_setenv("HTTP_PROXY", "http://127.0.0.1:3128", TRUE);
     PurpleAccount *env_account = purple_account_new("envproxy", TOXPRPL_PLUGIN_ID);
@@ -1346,6 +1517,26 @@ static void test_file_transfer_decline_and_remote_cancel(void)
     purple_account_disconnect(env_account);
     purple_accounts_delete(env_account);
     g_unsetenv("HTTP_PROXY");
+
+    /* Case 13: each key gets one authorization prompt, and there's a limit to how
+     * many are open, so new keys can't flood the user with prompts. */
+    purple_accounts_set_ui_ops(&test_account_ops);
+    ctx.auth_reqs = g_hash_table_new_full(g_direct_hash, g_direct_equal, g_free, NULL);
+    uint8_t requester[TOX_PUBLIC_KEY_SIZE] = {0};
+    toxprpl_on_friend_request(alice, requester, (const uint8_t *)"hi", 2, &ctx);
+    toxprpl_on_friend_request(alice, requester, (const uint8_t *)"hi", 2, &ctx);
+    CHECK(g_auth_prompts == 1);
+    CHECK(g_hash_table_size(ctx.auth_reqs) == 1);
+    for (uint32_t i = 1; i < 1000; ++i) {
+        memcpy(requester, &i, sizeof(i));
+        toxprpl_on_friend_request(alice, requester, (const uint8_t *)"hi", 2, &ctx);
+    }
+    CHECK(g_auth_prompts < 1000);
+    CHECK(g_hash_table_size(ctx.auth_reqs) == (guint)g_auth_prompts);
+    purple_account_request_close_with_account(account);
+    g_hash_table_destroy(ctx.auth_reqs);
+    ctx.auth_reqs = NULL;
+    purple_accounts_set_ui_ops(NULL);
 
     g_hash_table_destroy(ctx.group_peers);
     ctx.group_peers = NULL;

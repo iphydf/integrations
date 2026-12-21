@@ -455,10 +455,38 @@ static void call_send_video_sample(Toxprpl_Call *call, GstSample *sample)
     gst_video_frame_unmap(&frame);
 }
 
+static size_t audio_frame_bytes(uint8_t channels)
+{
+    return TOXPRPL_AV_AUDIO_FRAME_SAMPLES * (size_t)channels * sizeof(int16_t);
+}
+
+/* The caller must hold q->lock. */
+static size_t send_queue_audio_frames_locked(const Toxprpl_Send_Queue *q)
+{
+    if (q->call == NULL || !q->can_send_audio
+        || (q->audio_channels != 1 && q->audio_channels != 2)) {
+        return 0;
+    }
+    return q->audio_pcm->len / audio_frame_bytes(q->audio_channels);
+}
+
+/* The caller must hold q->lock. */
+static bool send_queue_has_video_locked(const Toxprpl_Send_Queue *q)
+{
+    return q->call != NULL && q->can_send_video && q->pending_video != NULL;
+}
+
 static gboolean drain_send_queue_cb(gpointer data)
 {
     Toxprpl_Send_Queue *q = (Toxprpl_Send_Queue *)data;
     int16_t pcm[TOXPRPL_AV_AUDIO_FRAME_SAMPLES * 2];
+
+    /* Send only the frames queued now. Capture can queue frames faster than we
+     * encode them, and the main loop must get to run in between. */
+    g_mutex_lock(&q->lock);
+    size_t audio_left = send_queue_audio_frames_locked(q);
+    bool video_left = send_queue_has_video_locked(q);
+    g_mutex_unlock(&q->lock);
 
     for (;;) {
         uint8_t channels = 0;
@@ -468,21 +496,25 @@ static gboolean drain_send_queue_cb(gpointer data)
 
         g_mutex_lock(&q->lock);
         call = q->call;
-        if (call != NULL && q->can_send_audio && (q->audio_channels == 1 || q->audio_channels == 2)) {
-            const size_t frame_bytes =
-                TOXPRPL_AV_AUDIO_FRAME_SAMPLES * (size_t)q->audio_channels * sizeof(int16_t);
-            if (q->audio_pcm->len >= frame_bytes) {
-                memcpy(pcm, q->audio_pcm->data, frame_bytes);
-                g_byte_array_remove_range(q->audio_pcm, 0, (guint)frame_bytes);
-                channels = q->audio_channels;
-                have_audio = true;
-            }
+        if (audio_left > 0 && send_queue_audio_frames_locked(q) > 0) {
+            const size_t frame_bytes = audio_frame_bytes(q->audio_channels);
+            memcpy(pcm, q->audio_pcm->data, frame_bytes);
+            g_byte_array_remove_range(q->audio_pcm, 0, (guint)frame_bytes);
+            channels = q->audio_channels;
+            have_audio = true;
+            --audio_left;
         }
-        if (!have_audio && call != NULL && q->can_send_video && q->pending_video != NULL) {
+        if (!have_audio && video_left && send_queue_has_video_locked(q)) {
             video = q->pending_video;
             q->pending_video = NULL;
+            video_left = false;
         }
         if (!have_audio && video == NULL) {
+            if (send_queue_audio_frames_locked(q) > 0 || send_queue_has_video_locked(q)) {
+                /* More came while we sent. Send it in the next run. */
+                g_mutex_unlock(&q->lock);
+                return G_SOURCE_CONTINUE;
+            }
             q->drain_source_id = 0;
             g_mutex_unlock(&q->lock);
             return G_SOURCE_REMOVE;

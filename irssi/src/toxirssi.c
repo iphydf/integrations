@@ -1045,6 +1045,11 @@ TOX_SERVER_REC *toxirssi_connect_profile(
 
     SERVER_REC *server = server_connect((SERVER_CONNECT_REC *)tconn);
     server_connect_unref((SERVER_CONNECT_REC *)tconn);
+    /* A script can disconnect the server while it connects. Then it's freed,
+     * and in neither list. */
+    if (g_slist_find(servers, server) == NULL && g_slist_find(lookup_servers, server) == NULL) {
+        return NULL;
+    }
     return TOX_SERVER(server);
 }
 

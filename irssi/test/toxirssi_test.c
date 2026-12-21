@@ -406,6 +406,13 @@ static void test_savedata(const char *tmpdir)
     g_free(missing);
 }
 
+static void sig_disconnect_on_connect(
+    const void *a0, const void *a1, const void *a2,
+    const void *a3, const void *a4, const void *a5)
+{
+    server_disconnect((SERVER_REC *)a0);
+}
+
 static void test_server_lifecycle_and_guards(const char *tmpdir)
 {
     int abi = 0;
@@ -507,6 +514,12 @@ static void test_server_lifecycle_and_guards(const char *tmpdir)
     stub_pump_main();
     CHECK(stub_last_connect_failed_no_reconnect);
     CHECK(strstr(stub_last_connect_failed_msg, "already open") != NULL);
+
+    /* A script can disconnect while we connect. Then the server is gone, and
+     * connecting must not use it. */
+    signal_add_full("test", SIGNAL_PRIORITY_DEFAULT, "server connected", sig_disconnect_on_connect, NULL);
+    CHECK(toxirssi_connect_profile("scripted", NULL, NULL, "Brief", false, false) == NULL);
+    signal_remove_full("server connected", sig_disconnect_on_connect, NULL);
 
     /* save_dirty stays true when save fails. */
     char *orig_path = s->savedata_path;

@@ -254,13 +254,26 @@ static void on_friend_auth_deny(void *user_data)
     g_free(req);
 }
 
-static void on_friend_request(
+void toxprpl_on_friend_request(
     Tox *tox, const Tox_Public_Key public_key, const uint8_t *message, size_t length, void *user_data)
 {
     (void)tox;
     Toxprpl_Context *ctx = (Toxprpl_Context *)user_data;
     if (ctx == NULL || ctx->account == NULL || ctx->closing) {
         return;
+    }
+    /* Anyone can make new keys. Ask once per key, and only up to a limit. */
+    if (g_hash_table_size(ctx->auth_reqs) >= TOXPRPL_MAX_PENDING_REQUESTS) {
+        return;
+    }
+    GHashTableIter iter;
+    gpointer key = NULL;
+    g_hash_table_iter_init(&iter, ctx->auth_reqs);
+    while (g_hash_table_iter_next(&iter, &key, NULL)) {
+        const Toxprpl_Auth_Req *pending = (const Toxprpl_Auth_Req *)key;
+        if (memcmp(pending->pubkey, public_key, TOX_PUBLIC_KEY_SIZE) == 0) {
+            return;
+        }
     }
     Toxprpl_Auth_Req *req = g_new0(Toxprpl_Auth_Req, 1);
     req->ctx = ctx;
@@ -378,7 +391,7 @@ static void on_friend_typing(
 
 void toxprpl_register_friend_callbacks(Tox *tox)
 {
-    tox_callback_friend_request(tox, on_friend_request);
+    tox_callback_friend_request(tox, toxprpl_on_friend_request);
     tox_callback_friend_message(tox, on_friend_message);
     tox_callback_friend_name(tox, on_friend_name);
     tox_callback_friend_status_message(tox, on_friend_status_message);

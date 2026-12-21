@@ -1363,9 +1363,9 @@ bool toxirssi_group_accept_invite(TOX_SERVER_REC *server, uint32_t id, const cha
     g_hash_table_remove(server->group_invites, GUINT_TO_POINTER(id));
 
     /*
-     * Toxcore can accept an invite for a group we already joined, creating a
-     * second slot with the same chat ID. Drop the duplicate and focus the
-     * existing group.
+     * Accepting an invite for a group we already joined gives back that group.
+     * Older toxcore made a second slot with the same chat ID instead. Drop the
+     * duplicate and focus the existing group.
      */
     uint8_t cid[TOX_GROUP_CHAT_ID_SIZE];
     if (tox_group_get_chat_id(server->tox, gnum, cid, NULL)) {
@@ -1375,16 +1375,17 @@ bool toxirssi_group_accept_invite(TOX_SERVER_REC *server, uint32_t id, const cha
         g_hash_table_iter_init(&iter, server->groups);
         while (g_hash_table_iter_next(&iter, NULL, &val)) {
             Toxirssi_Group *other = (Toxirssi_Group *)val;
-            if (other->group_number != gnum
-                && memcmp(other->chat_id, cid, TOX_GROUP_CHAT_ID_SIZE) == 0
+            if (memcmp(other->chat_id, cid, TOX_GROUP_CHAT_ID_SIZE) == 0
                 && group_matches_tox(server, other)) {
                 existing = other;
                 break;
             }
         }
         if (existing != NULL) {
-            g_hash_table_add(server->left_groups_tick, GUINT_TO_POINTER(gnum));
-            (void)tox_group_leave(server->tox, gnum, NULL, 0, NULL);
+            if (existing->group_number != gnum) {
+                g_hash_table_add(server->left_groups_tick, GUINT_TO_POINTER(gnum));
+                (void)tox_group_leave(server->tox, gnum, NULL, 0, NULL);
+            }
             const Tox_Group_Number other_num = existing->group_number;
             char *vis = g_strdup(existing->visible_name);
             server_ref(SERVER(server));

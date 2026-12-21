@@ -30,6 +30,9 @@
 #define TOXPRPL_OPT_BOOTSTRAP_KEY "bootstrap_key"
 #define TOXPRPL_OPT_DEFAULT_GROUP "Friends"
 
+/* The most friend requests waiting for an answer at once. */
+#define TOXPRPL_MAX_PENDING_REQUESTS 256
+
 typedef struct Toxprpl_Av Toxprpl_Av;
 
 typedef struct Toxprpl_Context {
@@ -169,6 +172,12 @@ bool toxprpl_av_copy_plane(
 
 /* Test hooks for inspecting the protocol descriptor and group callbacks directly. */
 PurplePluginProtocolInfo *toxprpl_get_protocol_info(void);
+void toxprpl_on_friend_request(
+    Tox *tox, const Tox_Public_Key public_key, const uint8_t *message, size_t length,
+    void *user_data);
+void toxprpl_on_file_recv_chunk(
+    Tox *tox, Tox_Friend_Number friend_number, Tox_File_Number file_number,
+    uint64_t position, const uint8_t *data, size_t length, void *user_data);
 void toxprpl_on_group_peer_join(
     Tox *tox, Tox_Group_Number group_number, Tox_Group_Peer_Number peer_id, void *user_data);
 void toxprpl_on_group_peer_name(

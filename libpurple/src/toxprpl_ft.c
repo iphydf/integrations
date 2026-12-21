@@ -395,7 +395,7 @@ static void on_file_recv(
     purple_xfer_request(xfer);
 }
 
-static void on_file_recv_chunk(
+void toxprpl_on_file_recv_chunk(
     Tox *tox, Tox_Friend_Number friend_number, Tox_File_Number file_number,
     uint64_t position, const uint8_t *data, size_t length, void *user_data)
 {
@@ -412,6 +412,11 @@ static void on_file_recv_chunk(
     Toxprpl_Xfer_Data *xd = (Toxprpl_Xfer_Data *)xfer->data;
     if (length == 0) {
         xd->tox_active = false;
+        /* Senders can end files early with short chunks. */
+        if (xd->file_size != UINT64_MAX && xd->received_offset != xd->file_size) {
+            purple_xfer_cancel_remote(xfer);
+            return;
+        }
         /* libpurple closes the file without checking for errors. */
         if (xfer->dest_fp == NULL || fflush(xfer->dest_fp) != 0 || ferror(xfer->dest_fp)) {
             purple_xfer_cancel_local(xfer);
@@ -508,7 +513,7 @@ static void on_file_recv_control(
 void toxprpl_register_file_callbacks(Tox *tox)
 {
     tox_callback_file_recv(tox, on_file_recv);
-    tox_callback_file_recv_chunk(tox, on_file_recv_chunk);
+    tox_callback_file_recv_chunk(tox, toxprpl_on_file_recv_chunk);
     tox_callback_file_chunk_request(tox, on_file_chunk_request);
     tox_callback_file_recv_control(tox, on_file_recv_control);
 }

@@ -183,6 +183,17 @@ static GstElement *make_audio_src(
     return bin;
 }
 
+/* This source isn't live, like Pidgin's Test Sound. The appsink paces it and the
+ * send queue stays full. */
+static GstElement *make_paced_audio_src(
+    PurpleMedia *media, const gchar *session_id, const gchar *participant)
+{
+    GstElement *src = gst_element_factory_make("audiotestsrc", NULL);
+    CHECK(src != NULL);
+    g_object_set(src, "is-live", FALSE, "wave", 0, "freq", 440.0, NULL);
+    return src;
+}
+
 static GstElement *make_video_src(
     PurpleMedia *media, const gchar *session_id, const gchar *participant)
 {
@@ -336,6 +347,15 @@ static void register_test_elements(PurpleMediaManager *mgr)
             | PURPLE_MEDIA_ELEMENT_ONE_SINK,
         "create-cb", make_video_sink,
         NULL);
+    PurpleMediaElementInfo *paced = g_object_new(
+        PURPLE_TYPE_MEDIA_ELEMENT_INFO,
+        "id", "pacedaudiosrc",
+        "name", "Paced Audio Source",
+        "type", PURPLE_MEDIA_ELEMENT_AUDIO | PURPLE_MEDIA_ELEMENT_SRC
+            | PURPLE_MEDIA_ELEMENT_ONE_SRC | PURPLE_MEDIA_ELEMENT_UNIQUE,
+        "create-cb", make_paced_audio_src,
+        NULL);
+    CHECK(purple_media_manager_register_element(mgr, paced));
     CHECK(purple_media_manager_set_active_element(mgr, asrc));
     CHECK(purple_media_manager_set_active_element(mgr, asink));
     CHECK(purple_media_manager_set_active_element(mgr, vsrc));
@@ -514,6 +534,17 @@ static void pump_once(Toxprpl_Context *alice_ctx, Bob_Peer *bob)
     while (g_main_context_iteration(NULL, FALSE)) {
     }
     g_usleep(10 * 1000);
+}
+
+/* Abort if the test is still stuck in a call that doesn't return. */
+static gpointer abort_unless_done(gpointer data)
+{
+    g_usleep(TEST_TIMEOUT_MS * 1000);
+    if (g_atomic_int_get((gint *)data) == 0) {
+        fprintf(stderr, "TIMEOUT: still blocked\n");
+        abort();
+    }
+    return NULL;
 }
 
 #define WAIT_UNTIL(ctx, bob, cond)                                            \
@@ -871,6 +902,35 @@ static void test_av_loopback(const char *gst_plugin_sample)
     CHECK(ctx.av == NULL);
     CHECK(g_ui.end_count == 1 && g_ui.media == NULL);
     WAIT_UNTIL(&ctx, &bob, bob.finished_count == 1);
+
+    /* Case 7b: Hang up while the pipeline is paused and the send queue is full. */
+    reset_ui_counters();
+    reset_bob_counters(&bob);
+    toxprpl_av_init(&ctx);
+    CHECK(ctx.av != NULL);
+    PurpleMediaElementInfo *live_src = purple_media_manager_get_active_element(
+        mgr, PURPLE_MEDIA_ELEMENT_AUDIO | PURPLE_MEDIA_ELEMENT_SRC);
+    CHECK(live_src != NULL);
+    CHECK(purple_media_manager_set_active_element(
+        mgr, purple_media_manager_get_element_info(mgr, "pacedaudiosrc")));
+    CHECK(purple_prpl_initiate_media(account, bob_hex, PURPLE_MEDIA_AUDIO));
+    WAIT_UNTIL(&ctx, &bob, bob.incoming_calls == 1);
+    CHECK(toxav_answer(bob.av, 0, 48, 0, NULL));
+    WAIT_UNTIL(&ctx, &bob, g_ui.remote_accept_count == 1 && bob.recv_audio_frames >= 3);
+    GstElement *media_pipeline = purple_media_manager_get_pipeline(mgr);
+    CHECK(media_pipeline != NULL);
+    gst_element_set_state(media_pipeline, GST_STATE_PAUSED);
+    for (int i = 0; i < 20; ++i) {
+        pump_once(&ctx, &bob);
+    }
+    static gint hung_up = 0;
+    g_thread_unref(g_thread_new("hangup-watchdog", abort_unless_done, &hung_up));
+    purple_media_stream_info(g_ui.media, PURPLE_MEDIA_INFO_HANGUP, NULL, NULL, TRUE);
+    WAIT_UNTIL(&ctx, &bob, g_ui.end_count == 1 && g_ui.media == NULL);
+    g_atomic_int_set(&hung_up, 1);
+    gst_element_set_state(media_pipeline, GST_STATE_PLAYING);
+    WAIT_UNTIL(&ctx, &bob, bob.finished_count == 1);
+    CHECK(purple_media_manager_set_active_element(mgr, live_src));
 
     /* Case 8: Friend disconnect ends an active call and clears buddy media caps. */
     reset_ui_counters();
